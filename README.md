@@ -14,14 +14,10 @@
 
 > [!IMPORTANT]
 > **Interdict is an alpha developer preview** and under active development.
-> It is designed for agent-operated Postgres workflows, not as a replacement
-> for least-privilege database roles, backups, or human review of production
-> policies.
 
 <p align="center">
   <a href="#installation">Install</a> |
   <a href="#quickstart">Quickstart</a> |
-  <a href="#how-it-works">How it works</a> |
   <a href="#benchmarks">Benchmarks</a> |
   <a href="#configuration">Configuration</a> |
   <a href="#honest-limits">Limits</a> |
@@ -51,10 +47,6 @@ itself and retry.
 ```bash
 pip install interdict-db
 ```
-
-The PyPI distribution is named `interdict-db`; the command it installs is
-`interdict`. The separate `interdict` package on PyPI is an unrelated legacy
-dictionary utility.
 
 Working on Interdict itself? Install the local development environment instead:
 
@@ -167,8 +159,7 @@ archiving the legacy schema.
 
 ## Benchmarks
 
-Interdict keeps a hard latency budget: the pass-through path must stay under
-**5 ms added p99**, and CI fails if the gate is exceeded.
+Interdict keeps a hard latency budget.
 
 | What | Result |
 |---|---|
