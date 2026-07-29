@@ -3,7 +3,12 @@ import stat
 from pathlib import Path
 
 from adapters import mcp_server
-from adapters.profile_cli import client_command, connect_cli, setup_cli
+from adapters.profile_cli import (
+    client_command,
+    connect_cli,
+    profile_cli,
+    setup_cli,
+)
 from engine.profiles import (
     ProfileStore,
     SecretStore,
@@ -219,3 +224,122 @@ def test_profiles_file_is_valid_json(tmp_path, monkeypatch):
     store = _store(tmp_path, monkeypatch)
     _save_ready(store)
     assert "production" in json.loads(store.profiles_path.read_text())
+
+
+def test_profile_show_never_prints_secret_values(tmp_path, monkeypatch, capsys):
+    store = _store(tmp_path, monkeypatch)
+    _save_ready(store)
+
+    result = profile_cli(["show", "production"], store)
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert "postgresql://" not in output
+    assert "secret" not in output
+    assert "x" * 48 not in output
+    assert "production" in output
+    assert "app-prod" in output
+    assert "interdict_app" in output
+    assert "present" in output
+
+
+def test_profile_show_reports_missing_credential(tmp_path, monkeypatch, capsys):
+    store = _store(tmp_path, monkeypatch)
+    profile = _save_ready(store)
+    # Simulate a profile whose operator token was never stored.
+    store.secrets.set(profile.name, "operator_token", None)
+
+    result = profile_cli(["show", "production"], store)
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert "present" in output
+    assert "missing" in output
+
+
+def test_profile_show_unknown_profile_is_a_clear_error(tmp_path, monkeypatch, capsys):
+    store = _store(tmp_path, monkeypatch)
+
+    result = profile_cli(["show", "ghost"], store)
+
+    assert result == 1
+    assert "ghost" in capsys.readouterr().err
+
+
+def test_profile_delete_requires_confirmation_unless_yes_flag(
+    tmp_path, monkeypatch
+):
+    store = _store(tmp_path, monkeypatch)
+    _save_ready(store)
+    monkeypatch.setattr("builtins.input", lambda _p: "n")
+
+    result = profile_cli(["delete", "production"], store)
+
+    assert result == 1
+    assert "production" in store._read_profiles()
+
+
+def test_profile_delete_removes_metadata_and_secrets_and_clears_active(
+    tmp_path, monkeypatch, capsys
+):
+    store = _store(tmp_path, monkeypatch)
+    _save_ready(store)
+    assert store.active_name() == "production"
+
+    result = profile_cli(["delete", "production", "--yes"], store)
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert "production" not in store._read_profiles()
+    assert store.secrets.get("production", "db_dsn") is None
+    assert store.secrets.get("production", "control_dsn") is None
+    assert store.secrets.get("production", "operator_token") is None
+    assert store.active_name() is None
+    assert "active selection has been cleared" in output
+    assert "postgresql://" not in output
+
+
+def test_profile_delete_preserves_audit_policy_and_setup_sql_files(
+    tmp_path, monkeypatch, capsys
+):
+    store = _store(tmp_path, monkeypatch)
+    profile = _save_ready(store)
+    Path(profile.audit_log_path).write_text("{}\n", encoding="utf-8")
+    setup_path = store.setup_sql_path(profile.name)
+    setup_path.write_text("-- setup\n", encoding="utf-8")
+
+    result = profile_cli(["delete", "production", "--yes"], store)
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert profile.audit_log_path in output
+    assert profile.policy_path in output
+    assert str(setup_path) in output
+    assert Path(profile.audit_log_path).exists()
+    assert Path(profile.policy_path).exists()
+    assert setup_path.exists()
+
+
+def test_profile_delete_unknown_profile_is_a_clear_error(tmp_path, monkeypatch, capsys):
+    store = _store(tmp_path, monkeypatch)
+
+    result = profile_cli(["delete", "ghost", "--yes"], store)
+
+    assert result == 1
+    assert "ghost" in capsys.readouterr().err
+
+
+def test_profile_delete_cannot_alter_another_profile(tmp_path, monkeypatch):
+    store = _store(tmp_path, monkeypatch)
+    _save_ready(store, name="one")
+    _save_ready(store, name="two")
+    store.set_active("two")
+
+    result = profile_cli(["delete", "one", "--yes"], store)
+
+    assert result == 0
+    remaining = store._read_profiles()
+    assert "one" not in remaining
+    assert "two" in remaining
+    assert store.active_name() == "two"
+    assert store.secrets.get("two", "db_dsn") is not None
