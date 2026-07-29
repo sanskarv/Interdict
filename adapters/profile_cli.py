@@ -420,17 +420,108 @@ def profiles_cli(store: ProfileStore | None = None) -> int:
     return 0
 
 
+def profile_show_cli(args: list[str], store: ProfileStore | None = None) -> int:
+    store = store or ProfileStore()
+    if len(args) != 1:
+        print("Usage: interdict profile show <name>", file=sys.stderr)
+        return 2
+    name = args[0]
+    try:
+        profile = store.get(name)
+    except (KeyError, ValueError) as exc:
+        print(f"interdict profile show: {exc}", file=sys.stderr)
+        return 1
+    active = store.active_name() == name
+
+    def _present(value: bool) -> str:
+        return tui.good("present") if value else tui.warn("missing")
+
+    tui.section(f"Profile: {profile.name}")
+    print(f"  Database label:       {profile.database_label}")
+    print(f"  Database name:        {profile.database_name}")
+    print(f"  Database role:        {profile.database_role}")
+    print(f"  Safety preset:        {profile.safety_preset or profile.safety_profile}")
+    status = tui.good(profile.status) if profile.status == "ready" else tui.warn(profile.status)
+    print(f"  Status:               {status}")
+    print(f"  Control-store mode:   {profile.control_mode}")
+    print(f"  Approvals required:   {'yes' if profile.approval_required else 'no'}")
+    print(f"  Active:               {'yes' if active else 'no'}")
+    print(f"  Secret backend:       {store.secrets.backend_name}")
+    print()
+    print(tui.bold("  Credentials (existence only -- values are never shown):"))
+    print(f"    Database credential:        {_present(store.secrets.has(name, 'db_dsn'))}")
+    print(
+        "    Control-store credential:   "
+        f"{_present(store.secrets.has(name, 'control_dsn'))}"
+    )
+    print(
+        "    Operator approval token:    "
+        f"{_present(store.secrets.has(name, 'operator_token'))}"
+    )
+    return 0
+
+
+def profile_delete_cli(args: list[str], store: ProfileStore | None = None) -> int:
+    store = store or ProfileStore()
+    skip_confirm = "--yes" in args
+    positional = [arg for arg in args if arg != "--yes"]
+    if len(positional) != 1:
+        print("Usage: interdict profile delete <name> [--yes]", file=sys.stderr)
+        return 2
+    name = positional[0]
+    try:
+        profile = store.get(name)
+    except (KeyError, ValueError) as exc:
+        print(f"interdict profile delete: {exc}", file=sys.stderr)
+        return 1
+    if not skip_confirm:
+        confirmed = _yes_no(
+            f"Delete profile {name!r} ({profile.database_label})? "
+            "This removes its metadata and stored credentials.",
+            default=False,
+        )
+        if not confirmed:
+            print("Cancelled. Nothing was deleted.")
+            return 1
+    try:
+        result = store.delete(name)
+    except (KeyError, ValueError) as exc:
+        print(f"interdict profile delete: {exc}", file=sys.stderr)
+        return 1
+    print(tui.good(f"Profile {name!r} was deleted."))
+    if result["was_active"]:
+        print("It was the active profile; the active selection has been cleared.")
+    if result["preserved"]:
+        print("\nThese files were kept and were not touched:")
+        for path in result["preserved"]:
+            print(f"  - {path}")
+    else:
+        print("\nNo audit log, policy, or setup SQL files were found on disk.")
+    return 0
+
+
 def profile_cli(args: list[str], store: ProfileStore | None = None) -> int:
     store = store or ProfileStore()
-    if len(args) != 2 or args[0] != "use":
-        print("Usage: interdict profile use <name>", file=sys.stderr)
+    usage = (
+        "Usage: interdict profile <use|show|delete> <name> [--yes]"
+    )
+    if not args:
+        print(usage, file=sys.stderr)
+        return 2
+    subcommand, rest = args[0], args[1:]
+    if subcommand == "show":
+        return profile_show_cli(rest, store)
+    if subcommand == "delete":
+        return profile_delete_cli(rest, store)
+    if subcommand != "use" or len(rest) != 1:
+        print(usage, file=sys.stderr)
         return 2
     try:
-        store.set_active(args[1])
+        store.set_active(rest[0])
     except (KeyError, ValueError) as exc:
         print(f"interdict profile: {exc}", file=sys.stderr)
         return 1
-    print(f"Active profile is now {args[1]!r}.")
+    print(f"Active profile is now {rest[0]!r}.")
     print("Agents cannot switch this selection through an MCP tool.")
     return 0
 
