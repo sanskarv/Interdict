@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import hashlib    
 import json
 import os
 import secrets
@@ -1393,6 +1393,9 @@ _USAGE = """Usage:
   interdict setup [--name NAME] Guided database and policy setup
   interdict profiles            List named database profiles
   interdict profile use NAME    Select the human-controlled default profile
+  interdict profile show NAME   Display non-secret profile details
+  interdict profile delete NAME [--yes]
+                                Delete a profile's metadata and credentials
   interdict connect CLIENT --profile NAME
                                 Connect Claude, Codex, Cursor, or a custom client
   interdict --profile NAME      Run the MCP server for one profile
