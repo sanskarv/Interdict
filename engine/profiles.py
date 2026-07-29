@@ -148,6 +148,10 @@ class SecretStore:
             )
         return self._read_fallback().get(profile_name, {}).get(field)
 
+    def has(self, profile_name: str, field: str) -> bool:
+        """Whether a secret exists, without ever returning its value."""
+        return bool(self.get(profile_name, field))
+
     def delete_profile(self, profile_name: str) -> None:
         if self._keyring is not None:
             for field in SECRET_FIELDS:
@@ -250,17 +254,62 @@ class ProfileStore:
     def policy_path(self, name: str) -> Path:
         validate_profile_name(name)
         self.policy_dir.mkdir(parents=True, exist_ok=True)
-        return self.policy_dir / f"{name}.yaml"
+        return self._policy_file(name)
 
     def audit_path(self, name: str) -> Path:
         validate_profile_name(name)
         self.audit_dir.mkdir(parents=True, exist_ok=True)
-        return self.audit_dir / f"{name}.jsonl"
+        return self._audit_file(name)
 
     def setup_sql_path(self, name: str) -> Path:
         validate_profile_name(name)
         self.setup_dir.mkdir(parents=True, exist_ok=True)
+        return self._setup_sql_file(name)
+
+    def _policy_file(self, name: str) -> Path:
+        return self.policy_dir / f"{name}.yaml"
+
+    def _audit_file(self, name: str) -> Path:
+        return self.audit_dir / f"{name}.jsonl"
+
+    def _setup_sql_file(self, name: str) -> Path:
         return self.setup_dir / f"{name}.sql"
+
+    def clear_active(self) -> None:
+        """Remove the active-profile selection, if any."""
+        try:
+            self.active_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def delete(self, name: str) -> dict[str, Any]:
+        """Delete a profile's metadata and secrets.
+
+        Preserves the audit log, generated policy, and any DBA setup SQL on
+        disk by default -- these are left for the caller to report as kept.
+        Never touches any other profile's data. Raises ``KeyError`` if the
+        profile does not exist.
+        """
+        validate_profile_name(name)
+        values = self._read_profiles()
+        if name not in values:
+            raise KeyError(f"unknown Interdict profile {name!r}")
+        del values[name]
+        self._write_profiles(values)
+        self.secrets.delete_profile(name)
+        was_active = self.active_name() == name
+        if was_active:
+            self.clear_active()
+        preserved = [
+            str(path)
+            for path in (
+                self._policy_file(name),
+                self._audit_file(name),
+                self._setup_sql_file(name),
+            )
+            if path.exists()
+        ]
+        return {"was_active": was_active, "preserved": preserved}
 
     def _ensure_root(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
